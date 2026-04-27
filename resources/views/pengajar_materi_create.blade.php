@@ -112,16 +112,20 @@
                         <textarea name="description" class="form-control" rows="2" placeholder="Ringkasan materi..."></textarea>
                     </div>
                     <div class="col-md-12" id="fileField">
-                        <label class="form-label">File PPT</label>
-                        <input type="file" name="file" class="form-control">
+                        <label class="form-label">File Materi</label>
+                        <input type="file" name="file" class="form-control" accept=".pdf,.ppt,.pptx,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
                         <small class="text-muted">Format: PDF, PPT, PPTX (maks 500MB). Wajib untuk tipe PPT.</small>
                         <div class="mt-2 text-sm text-muted" id="filePreview">Belum ada file dipilih.</div>
                         <div class="mt-1 text-sm text-danger d-none" id="fileSizeError">Ukuran file melebihi 500MB. Silakan pilih file yang lebih kecil.</div>
+                        <div class="ratio ratio-16x9 mt-3 d-none" id="pdfPreviewWrapper">
+                            <iframe id="pdfPreview" src="" title="Preview PDF"></iframe>
+                        </div>
                     </div>
                     <div class="col-md-12 d-none" id="youtubeField">
                         <label class="form-label">Link YouTube</label>
                         <input type="url" name="youtube_link" class="form-control" placeholder="https://www.youtube.com/watch?v=...">
                         <small class="text-muted">Wajib diisi jika jenis materi Video YouTube.</small>
+                        <div class="mt-2 text-sm text-danger d-none" id="youtubeError">Masukkan link video YouTube yang valid.</div>
                         <div class="ratio ratio-16x9 mt-3 d-none" id="youtubePreviewWrapper">
                             <iframe id="youtubePreview" src="" title="Preview YouTube" allowfullscreen></iframe>
                         </div>
@@ -146,13 +150,47 @@ const filePreview = document.getElementById('filePreview');
 const fileSizeError = document.getElementById('fileSizeError');
 const submitButton = document.getElementById('submitMateri');
 const youtubeInput = document.querySelector('input[name="youtube_link"]');
+const youtubeError = document.getElementById('youtubeError');
 const youtubePreviewWrapper = document.getElementById('youtubePreviewWrapper');
 const youtubePreview = document.getElementById('youtubePreview');
+const pdfPreviewWrapper = document.getElementById('pdfPreviewWrapper');
+const pdfPreview = document.getElementById('pdfPreview');
+
+let currentPdfObjectUrl = null;
 
 const extractYoutubeId = (url) => {
-    if (!url) return null;
-    const match = url.match(/(?:v=|\/)([0-9A-Za-z_-]{11})/);
-    return match ? match[1] : null;
+    if (!url) {
+        return null;
+    }
+
+    try {
+        const parsed = new URL(url);
+        const host = parsed.hostname.toLowerCase();
+
+        if (host.includes('youtu.be')) {
+            const id = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+            return /^[0-9A-Za-z_-]{11}$/.test(id) ? id : null;
+        }
+
+        if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+            const videoId = parsed.searchParams.get('v');
+            if (videoId && /^[0-9A-Za-z_-]{11}$/.test(videoId)) {
+                return videoId;
+            }
+
+            const segments = parsed.pathname.split('/').filter(Boolean);
+            const markerIndex = ['embed', 'shorts'].find((marker) => segments.includes(marker));
+            if (markerIndex) {
+                const idx = segments.indexOf(markerIndex);
+                const id = segments[idx + 1] || '';
+                return /^[0-9A-Za-z_-]{11}$/.test(id) ? id : null;
+            }
+        }
+    } catch (error) {
+        return null;
+    }
+
+    return null;
 };
 
 const updateYoutubePreview = () => {
@@ -160,9 +198,47 @@ const updateYoutubePreview = () => {
     if (id) {
         youtubePreview.src = `https://www.youtube.com/embed/${id}`;
         youtubePreviewWrapper.classList.remove('d-none');
+        youtubeError.classList.add('d-none');
     } else {
         youtubePreview.src = '';
         youtubePreviewWrapper.classList.add('d-none');
+        if ((youtubeInput?.value || '').trim() !== '') {
+            youtubeError.classList.remove('d-none');
+        } else {
+            youtubeError.classList.add('d-none');
+        }
+    }
+};
+
+const clearPdfPreview = () => {
+    if (currentPdfObjectUrl) {
+        URL.revokeObjectURL(currentPdfObjectUrl);
+        currentPdfObjectUrl = null;
+    }
+    pdfPreview.src = '';
+    pdfPreviewWrapper.classList.add('d-none');
+};
+
+const updateFilePreview = () => {
+    const file = fileInput.files?.[0];
+    filePreview.textContent = file ? `File dipilih: ${file.name}` : 'Belum ada file dipilih.';
+
+    const tooLarge = file && file.size > 500 * 1024 * 1024;
+    fileSizeError.classList.toggle('d-none', !tooLarge);
+    if (submitButton) {
+        submitButton.disabled = tooLarge || submitButton.hasAttribute('data-disabled-base');
+    }
+
+    clearPdfPreview();
+    if (!file) {
+        return;
+    }
+
+    const extension = (file.name.split('.').pop() || '').toLowerCase();
+    if (extension === 'pdf') {
+        currentPdfObjectUrl = URL.createObjectURL(file);
+        pdfPreview.src = currentPdfObjectUrl;
+        pdfPreviewWrapper.classList.remove('d-none');
     }
 };
 
@@ -171,20 +247,16 @@ const toggleFields = () => {
     youtubeField.classList.toggle('d-none', !isVideo);
     fileField.classList.toggle('d-none', isVideo);
     if (isVideo) {
+        clearPdfPreview();
         updateYoutubePreview();
+    } else {
+        youtubePreview.src = '';
+        youtubePreviewWrapper.classList.add('d-none');
+        youtubeError.classList.add('d-none');
     }
 };
 
-fileInput?.addEventListener('change', () => {
-    const file = fileInput.files?.[0];
-    filePreview.textContent = file ? `File dipilih: ${file.name}` : 'Belum ada file dipilih.';
-    const tooLarge = file && file.size > 500 * 1024 * 1024;
-    fileSizeError.classList.toggle('d-none', !tooLarge);
-    if (submitButton) {
-        submitButton.disabled = tooLarge || submitButton.hasAttribute('data-disabled-base');
-    }
-});
-
+fileInput?.addEventListener('change', updateFilePreview);
 youtubeInput?.addEventListener('input', updateYoutubePreview);
 typeSelect?.addEventListener('change', toggleFields);
 toggleFields();

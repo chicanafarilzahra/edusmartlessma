@@ -13,7 +13,29 @@
 @php
     $name = $user?->name ?? 'Pengajar';
     $initial = collect(explode(' ', trim($name)))->filter()->map(fn($part) => strtoupper(substr($part, 0, 1)))->take(2)->implode('');
-    $profilePhotoUrl = $user?->profile_photo ? asset('storage/' . $user->profile_photo) : null;
+    $resolveProfilePhotoUrl = function ($rawPath) {
+        $rawPath = trim((string) $rawPath);
+        if ($rawPath === '') {
+            return null;
+        }
+        if (\Illuminate\Support\Str::startsWith($rawPath, ['http://', 'https://', '//'])) {
+            return $rawPath;
+        }
+
+        $normalized = str_replace('\\', '/', $rawPath);
+        if (\Illuminate\Support\Str::contains($normalized, '/storage/')) {
+            $normalized = ltrim(\Illuminate\Support\Str::after($normalized, '/storage/'), '/');
+            return asset('storage/' . $normalized);
+        }
+
+        $normalized = ltrim($normalized, '/');
+        if (\Illuminate\Support\Str::startsWith($normalized, 'storage/')) {
+            return asset($normalized);
+        }
+
+        return asset('storage/' . $normalized);
+    };
+    $profilePhotoUrl = $resolveProfilePhotoUrl($user?->profile_photo);
     $selectedSemester = in_array((int) ($selectedSemester ?? 1), [1, 2], true) ? (int) $selectedSemester : 1;
     $selectedQuestions = $selectedSemester === 1 ? $semester1Questions : $semester2Questions;
     $baseQuery = request()->except(['semester', 'semester1_page', 'semester2_page']);

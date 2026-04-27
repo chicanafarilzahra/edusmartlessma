@@ -190,6 +190,54 @@ class PengajarController extends Controller
         return in_array($tingkat, ['10', '11', '12'], true) ? $tingkat : null;
     }
 
+    private function extractYoutubeVideoId(?string $url): ?string
+    {
+        $url = trim((string) $url);
+        if ($url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $host = preg_replace('/^www\./', '', $host);
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        $segments = $path === '' ? [] : explode('/', $path);
+
+        $videoId = '';
+        if ($host === 'youtu.be') {
+            $videoId = $segments[0] ?? '';
+        } elseif (in_array($host, ['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com'], true)) {
+            parse_str((string) ($parts['query'] ?? ''), $query);
+            $videoId = (string) ($query['v'] ?? '');
+
+            if ($videoId === '' && count($segments) >= 2 && in_array($segments[0], ['embed', 'shorts', 'live'], true)) {
+                $videoId = (string) $segments[1];
+            }
+        }
+
+        return preg_match('/^[A-Za-z0-9_-]{11}$/', $videoId) ? $videoId : null;
+    }
+
+    private function normalizeYoutubeUrl(?string $url): ?string
+    {
+        $videoId = $this->extractYoutubeVideoId($url);
+        return $videoId ? 'https://www.youtube.com/watch?v=' . $videoId : null;
+    }
+
+    private function resolvePublicFileUrl(?string $filePath): ?string
+    {
+        $filePath = trim((string) $filePath);
+        if ($filePath === '') {
+            return null;
+        }
+
+        if (Str::startsWith($filePath, ['http://', 'https://'])) {
+            return $filePath;
+        }
+
+        return asset('storage/' . ltrim($filePath, '/'));
+    }
+
     public function dashboard()
     {
         $user = Auth::user();
@@ -277,13 +325,7 @@ class PengajarController extends Controller
 
             foreach ([1, 2] as $semesterNo) {
                 $pptMaterial = $pptBySemester->get($semesterNo);
-                $filePath = (string) ($pptMaterial->file_path ?? '');
-                if ($filePath === '') {
-                    continue;
-                }
-                $semesterPptLinks[$semesterNo] = Str::startsWith($filePath, ['http://', 'https://'])
-                    ? $filePath
-                    : asset('storage/' . ltrim($filePath, '/'));
+                $semesterPptLinks[$semesterNo] = $this->resolvePublicFileUrl($pptMaterial->file_path ?? null);
             }
 
             $videoBySemester = Material::query()
@@ -394,10 +436,13 @@ class PengajarController extends Controller
                 continue;
             }
 
+            $normalizedLinks = [];
             foreach ($links as $link) {
-                if (!filter_var($link, FILTER_VALIDATE_URL)) {
-                    return back()->with('error', "Ada link tidak valid di Semester {$semester}: {$link}");
+                $normalized = $this->normalizeYoutubeUrl($link);
+                if (!$normalized) {
+                    return back()->with('error', "Link Semester {$semester} harus berupa URL YouTube yang valid: {$link}");
                 }
+                $normalizedLinks[] = $normalized;
             }
 
             Material::query()
@@ -410,7 +455,7 @@ class PengajarController extends Controller
                 })
                 ->delete();
 
-            foreach ($links as $index => $link) {
+            foreach (array_values(array_unique($normalizedLinks)) as $index => $normalizedLink) {
                 Material::create([
                     'subject_id' => $subject->id,
                     'title' => 'Video Pembelajaran ' . $subject->name . ' Semester ' . $semester . ' #' . ($index + 1),
@@ -420,7 +465,7 @@ class PengajarController extends Controller
                     'mapel' => $subject->name,
                     'kelas' => $tingkat,
                     'file_path' => null,
-                    'youtube_link' => $link,
+                    'youtube_link' => $normalizedLink,
                 ]);
                 $savedCount++;
             }
@@ -803,7 +848,17 @@ class PengajarController extends Controller
             'type' => 'required|in:ppt,video',
             'semester' => 'required|in:1,2',
             'file' => 'nullable|required_if:type,ppt|file|mimes:pdf,ppt,pptx|max:512000',
-            'youtube_link' => 'nullable|required_if:type,video|url|max:255',
+            'youtube_link' => [
+                'nullable',
+                'required_if:type,video',
+                'url',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    if ($value && !$this->normalizeYoutubeUrl((string) $value)) {
+                        $fail('Link YouTube harus berupa URL video YouTube yang valid.');
+                    }
+                },
+            ],
         ], [
             'file.max' => 'Ukuran file maksimal 500MB.',
         ]);
@@ -836,7 +891,7 @@ class PengajarController extends Controller
         }
 
         if ($data['type'] === 'video') {
-            $youtubeLink = $data['youtube_link'];
+            $youtubeLink = $this->normalizeYoutubeUrl($data['youtube_link'] ?? null);
         }
 
         if ($existing) {
@@ -942,9 +997,19 @@ class PengajarController extends Controller
             'type' => 'required|in:ppt,rangkuman,video',
             'semester' => 'required|in:1,2',
             'file' => 'nullable|file|mimes:pdf,ppt,pptx|max:512000',
-            'youtube_link' => 'nullable|url|max:255',
+            'youtube_link' => [
+                'nullable',
+                'required_if:type,video',
+                'url',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    if ($value && !$this->normalizeYoutubeUrl((string) $value)) {
+                        $fail('Link YouTube harus berupa URL video YouTube yang valid.');
+                    }
+                },
+            ],
         ], [
-            'file.max' => 'Ukuran file maksimal 50MB.',
+            'file.max' => 'Ukuran file maksimal 500MB.',
         ]);
 
         $subject = $teacherSubjects->firstWhere('id', (int) $data['subject_id']);
@@ -970,7 +1035,10 @@ class PengajarController extends Controller
         }
 
         if ($data['type'] === 'video') {
-            $youtubeLink = $data['youtube_link'];
+            $youtubeLink = $this->normalizeYoutubeUrl($data['youtube_link'] ?? null);
+            if (!$youtubeLink) {
+                return back()->withInput()->with('error', 'Link video harus berupa URL YouTube yang valid.');
+            }
             $filePath = null;
         }
 
@@ -1035,10 +1103,15 @@ class PengajarController extends Controller
             'profile_photo' => 'required|image|max:2048',
         ]);
 
-        $path = $request->file('profile_photo')->store('profiles', 'public');
+        $file = $request->file('profile_photo');
+        $extension = strtolower((string) ($file->getClientOriginalExtension() ?: $file->extension() ?: 'jpg'));
+        $filename = 'profile-' . Str::slug((string) ($user->name ?: 'pengajar')) . '-' . $user->id . '-' . time() . '.' . $extension;
+        $targetDirectory = $this->resolveProfilePhotoDirectory();
+        $file->move($targetDirectory, $filename);
+        $path = 'profiles/' . $filename;
 
         if (!empty($user->profile_photo)) {
-            Storage::disk('public')->delete($user->profile_photo);
+            $this->deleteProfilePhotoFromKnownLocations((string) $user->profile_photo);
         }
 
         $user->update([
@@ -1046,6 +1119,74 @@ class PengajarController extends Controller
         ]);
 
         return back()->with('success', 'Foto profil berhasil diperbarui.');
+    }
+
+    private function storageBaseDirectories(): array
+    {
+        return array_values(array_unique([
+            public_path('storage'),
+            base_path('htdocs/storage'),
+            storage_path('app/public'),
+        ]));
+    }
+
+    private function resolveProfilePhotoDirectory(): string
+    {
+        $baseDirectory = null;
+        foreach ($this->storageBaseDirectories() as $candidate) {
+            if (is_dir($candidate)) {
+                $baseDirectory = $candidate;
+                break;
+            }
+        }
+
+        if (!$baseDirectory) {
+            $baseDirectory = public_path('storage');
+        }
+
+        $profileDirectory = rtrim((string) $baseDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'profiles';
+        if (!is_dir($profileDirectory)) {
+            mkdir($profileDirectory, 0755, true);
+        }
+
+        return $profileDirectory;
+    }
+
+    private function normalizeProfilePhotoRelativePath(string $path): string
+    {
+        $normalized = str_replace('\\', '/', trim($path));
+        if ($normalized === '') {
+            return '';
+        }
+
+        if (Str::contains($normalized, '/storage/')) {
+            $normalized = Str::after($normalized, '/storage/');
+        }
+
+        $normalized = ltrim($normalized, '/');
+
+        if (Str::startsWith($normalized, 'storage/')) {
+            $normalized = Str::after($normalized, 'storage/');
+        }
+
+        return ltrim($normalized, '/');
+    }
+
+    private function deleteProfilePhotoFromKnownLocations(string $path): void
+    {
+        $relativePath = $this->normalizeProfilePhotoRelativePath($path);
+        if ($relativePath === '') {
+            return;
+        }
+
+        foreach ($this->storageBaseDirectories() as $baseDirectory) {
+            $fullPath = rtrim((string) $baseDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
+            if (is_file($fullPath)) {
+                @unlink($fullPath);
+            }
+        }
+
+        Storage::disk('public')->delete($relativePath);
     }
 
     public function updateProfile(Request $request)

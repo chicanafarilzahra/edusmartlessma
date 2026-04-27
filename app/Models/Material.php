@@ -53,18 +53,28 @@ class Material extends Model
         }
 
         $url = trim($sourceUrl);
-        $parts = parse_url($url);
-        $host = $parts['host'] ?? '';
-        $path = $parts['path'] ?? '';
-
-        if (str_contains($host, 'youtu.be')) {
-            $videoId = ltrim($path, '/');
-        } else {
-            parse_str($parts['query'] ?? '', $query);
-            $videoId = $query['v'] ?? '';
+        if (!filter_var($url, FILTER_VALIDATE_URL)) {
+            return null;
         }
 
-        if (!$videoId) {
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $host = preg_replace('/^www\./', '', $host);
+        $path = trim((string) ($parts['path'] ?? ''), '/');
+        $segments = $path === '' ? [] : explode('/', $path);
+        $videoId = '';
+
+        if ($host === 'youtu.be') {
+            $videoId = (string) ($segments[0] ?? '');
+        } elseif (in_array($host, ['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com'], true)) {
+            parse_str($parts['query'] ?? '', $query);
+            $videoId = (string) ($query['v'] ?? '');
+            if ($videoId === '' && count($segments) >= 2 && in_array($segments[0], ['embed', 'shorts', 'live'], true)) {
+                $videoId = (string) $segments[1];
+            }
+        }
+
+        if (!preg_match('/^[A-Za-z0-9_-]{11}$/', $videoId)) {
             return null;
         }
 

@@ -84,10 +84,19 @@
                                     $buktiUrl = asset('storage/' . ltrim($row['bukti_transfer'], '/'));
                                     $ext = strtolower(pathinfo($row['bukti_transfer'], PATHINFO_EXTENSION));
                                     $isImage = in_array($ext, ['jpg','jpeg','png','webp','gif'], true);
+                                    $isPdf = $ext === 'pdf';
                                 @endphp
                                 @if ($isImage)
                                     <a href="{{ $buktiUrl }}" target="_blank" class="inline-block">
                                         <img src="{{ $buktiUrl }}" alt="Bukti bayar {{ $row['siswa'] }}" class="h-16 w-24 rounded-xl border border-slate-200 object-cover shadow-sm">
+                                    </a>
+                                @elseif ($isPdf)
+                                    <a href="{{ $buktiUrl }}" target="_blank" class="inline-block">
+                                        <iframe
+                                            src="{{ $buktiUrl }}#toolbar=0&navpanes=0&scrollbar=0"
+                                            title="Bukti bayar PDF {{ $row['siswa'] }}"
+                                            class="h-16 w-24 rounded-xl border border-slate-200 bg-white shadow-sm"
+                                        ></iframe>
                                     </a>
                                 @else
                                     <a href="{{ $buktiUrl }}" target="_blank" class="inline-flex rounded-lg border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-700 hover:bg-primary-100">Lihat File</a>

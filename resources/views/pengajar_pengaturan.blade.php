@@ -16,7 +16,29 @@
     $email = $user?->email ?? '-';
     $noHp = $user?->pengajar?->no_hp ?? '';
     $pengalaman = $user?->pengajar?->pengalaman ?? '';
-    $profilePhotoUrl = $user?->profile_photo ? asset('storage/' . $user->profile_photo) : null;
+    $resolveProfilePhotoUrl = function ($rawPath) {
+        $rawPath = trim((string) $rawPath);
+        if ($rawPath === '') {
+            return null;
+        }
+        if (\Illuminate\Support\Str::startsWith($rawPath, ['http://', 'https://', '//'])) {
+            return $rawPath;
+        }
+
+        $normalized = str_replace('\\', '/', $rawPath);
+        if (\Illuminate\Support\Str::contains($normalized, '/storage/')) {
+            $normalized = ltrim(\Illuminate\Support\Str::after($normalized, '/storage/'), '/');
+            return asset('storage/' . $normalized);
+        }
+
+        $normalized = ltrim($normalized, '/');
+        if (\Illuminate\Support\Str::startsWith($normalized, 'storage/')) {
+            return asset($normalized);
+        }
+
+        return asset('storage/' . $normalized);
+    };
+    $profilePhotoUrl = $resolveProfilePhotoUrl($user?->profile_photo);
 @endphp
 <div class="teacher-layout">
     <aside class="teacher-sidebar">
